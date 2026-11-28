@@ -1,4 +1,4 @@
-services:
+﻿services:
   - type: web
     name: wildlife-explorer
     runtime: node
@@ -13,3 +13,4 @@ services:
         generateValue: true
       - key: DB_PATH
         value: /tmp/wildlife.db
+
