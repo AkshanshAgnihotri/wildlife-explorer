@@ -50,6 +50,13 @@ const commonsImageCache = new Map();
 const curatedCommonsFileTitles = {
   "Holothuria scabra": "File:Holothuria scabra.jpg",
   "Poecilotheria metallica": "File:Adult Poecilotheria metallica Gooty Sapphire Ornamental.jpg",
+
+  "Margaritifera margaritifera": "File:Freshwater Pearl Mussel (Margaritifera margaritifera) - Springdale, Newfoundland 2019-08-16.jpg",
+  "Beddomixalus bijui": "File:Beddomixalus bijui (male calling on a tea bush in Munnar).jpg",
+  "Poecilotheria hanumavilasumica": "File:Poecilotheria hanumavilasumica 51193054.jpg",
+  "Nyctibatrachus deccanensis": "File:Nyctibatrachus deccanensis.jpg",
+  "Cyclura nubila caymanensis": "File:CycNubCaymanensisCaptive.jpg",
+  "Rhinoderma darwinii": "File:Ranita de Darwin (Rhinoderma darwinii).jpg",
 };
 const localDateInput = () => {
   const now = new Date();
