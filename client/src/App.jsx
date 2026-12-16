@@ -47,6 +47,10 @@ import {
 // Wikimedia Commons image lookup. Results are cached per species so the same
 // verified image is reused on cards and the detail page. No unrelated fallback photos.
 const commonsImageCache = new Map();
+const curatedCommonsFileTitles = {
+  "Holothuria scabra": "File:Holothuria scabra.jpg",
+  "Poecilotheria metallica": "File:Adult Poecilotheria metallica Gooty Sapphire Ornamental.jpg",
+};
 const localDateInput = () => {
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
@@ -55,6 +59,58 @@ const localDateInput = () => {
 async function findCommonsImage(animal) {
   const key = `${animal.name}|${animal.scientific_name || ""}`;
   if (commonsImageCache.has(key)) return commonsImageCache.get(key);
+  const curatedFileTitle = curatedCommonsFileTitles[animal.scientific_name];
+
+  if (curatedFileTitle) {
+    try {
+      const curatedParams = new URLSearchParams({
+        action: "query",
+        titles: curatedFileTitle,
+        prop: "imageinfo",
+        iiprop: "url|mime|extmetadata",
+        iiurlwidth: "1200",
+        format: "json",
+        origin: "*",
+      });
+
+      const curatedResponse = await fetch(
+        `https://commons.wikimedia.org/w/api.php?${curatedParams}`
+      );
+
+      if (curatedResponse.ok) {
+        const curatedData = await curatedResponse.json();
+        const curatedPage = Object.values(
+          curatedData.query?.pages || {}
+        )[0];
+
+        const curatedInfo = curatedPage?.imageinfo?.[0];
+        const curatedMetadata = curatedInfo?.extmetadata || {};
+        const curatedUrl = curatedInfo?.thumburl || curatedInfo?.url;
+
+        if (curatedUrl) {
+          const attribution = [
+            curatedMetadata.Artist?.value,
+            curatedMetadata.LicenseShortName?.value,
+          ]
+            .filter(Boolean)
+            .map(value => value.replace(/<[^>]*>/g, "").trim())
+            .join(" · ");
+
+          const curatedImage = {
+            url: curatedUrl,
+            source: curatedPage.title,
+            attribution,
+          };
+
+          commonsImageCache.set(key, curatedImage);
+          return curatedImage;
+        }
+      }
+    } catch (error) {
+      console.warn("Curated Commons image unavailable:", error);
+    }
+  }
+
   try {
     const params = new URLSearchParams({
       action: "query",
