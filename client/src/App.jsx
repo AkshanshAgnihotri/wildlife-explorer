@@ -47,16 +47,18 @@ import {
 // Wikimedia Commons image lookup. Results are cached per species so the same
 // verified image is reused on cards and the detail page. No unrelated fallback photos.
 const commonsImageCache = new Map();
-const curatedCommonsFileTitles = {
-  "Holothuria scabra": "File:Holothuria scabra.jpg",
-  "Poecilotheria metallica": "File:Adult Poecilotheria metallica Gooty Sapphire Ornamental.jpg",
+const curatedCommonsImages = {
+  "Holothuria scabra": {
+    url: "https://commons.wikimedia.org/wiki/Special:FilePath/Holothuria_scabra_60282695.jpg?width=1200",
+    source: "Wikimedia Commons - Holothuria scabra",
+    attribution: "Alexander Green · CC BY 4.0",
+  },
 
-  "Margaritifera margaritifera": "File:Freshwater Pearl Mussel (Margaritifera margaritifera) - Springdale, Newfoundland 2019-08-16.jpg",
-  "Beddomixalus bijui": "File:Beddomixalus bijui (male calling on a tea bush in Munnar).jpg",
-  "Poecilotheria hanumavilasumica": "File:Poecilotheria hanumavilasumica 51193054.jpg",
-  "Nyctibatrachus deccanensis": "File:Nyctibatrachus deccanensis.jpg",
-  "Cyclura nubila caymanensis": "File:Caymanensis.jpg",
-  "Rhinoderma darwinii": "File:Ranita de Darwin (Rhinoderma darwinii).jpg",
+  "Poecilotheria metallica": {
+    url: "https://commons.wikimedia.org/wiki/Special:FilePath/Adult_Poecilotheria_metallica_Gooty_Sapphire_Ornamental.jpg?width=1200",
+    source: "Wikimedia Commons - Gooty Sapphire Tarantula",
+    attribution: "B a y L e e's 8 Legged Art · CC BY-SA 2.0",
+  },
 };
 const localDateInput = () => {
   const now = new Date();
@@ -65,162 +67,97 @@ const localDateInput = () => {
 };
 async function findCommonsImage(animal) {
   const key = `${animal.name}|${animal.scientific_name || ""}`;
+  if (commonsImageCache.has(key)) return commonsImageCache.get(key);
+  const curatedImage = curatedCommonsImages[animal.scientific_name];
 
-  if (commonsImageCache.has(key)) {
-    return commonsImageCache.get(key);
-  }
+if (curatedImage) {
+  commonsImageCache.set(key, curatedImage);
+  return curatedImage;
+}
+  try {
+    const params = new URLSearchParams({
+      action: "query",
+      generator: "search",
+      gsrnamespace: "6",
+      gsrsearch: `${animal.name} ${animal.scientific_name || ""}`.trim(),
+      gsrlimit: "10",
+      prop: "imageinfo",
+      iiprop: "url|mime|extmetadata",
+      iiurlwidth: "1200",
+      format: "json",
+      origin: "*",
+    });
+    const response = await fetch(
+      `https://commons.wikimedia.org/w/api.php?${params}`,
+    );
+    if (!response.ok)
+      throw new Error(`Wikimedia request failed (${response.status})`);
+    const data = await response.json();
+    const pages = Object.values(data.query?.pages || []);
+    const normalized = animal.name
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 2);
+    const scientific = (animal.scientific_name || "")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 3);
+    const ranked = pages
+      .map((page) => {
+        const title = (page.title || "").toLowerCase();
+        const matches = normalized.filter((word) =>
+          title.includes(word),
+        ).length;
+        const scientificMatches = scientific.filter((word) =>
+          title.includes(word),
+        ).length;
+        return { page, matches, scientificMatches };
+      })
+      .sort(
+        (a, b) =>
+          b.matches - a.matches || b.scientificMatches - a.scientificMatches,
+      );
+    const chosen = ranked.find((item) => {
+  const title = item.page.title || "";
 
-  const makeImage = (page) => {
-    const info = page?.imageinfo?.[0];
-    const url = info?.thumburl || info?.url;
+  // Reject maps, diagrams and other non-photographic results.
+  const isNonPhotoAsset =
+    /\b(map|distribution|range|diagram|chart|logo|icon|stamp)\b/i.test(title);
 
-    if (!url) return null;
+  if (isNonPhotoAsset) return false;
 
-    const metadata = info.extmetadata || {};
+  const commonNameMatch =
+    normalized.length > 0 &&
+    item.matches === normalized.length;
+
+  const scientificNameMatch =
+    scientific.length > 0 &&
+    item.scientificMatches === scientific.length;
+
+  return commonNameMatch || scientificNameMatch;
+})?.page;
+    const info = chosen?.imageinfo?.[0];
+    const result = info?.thumburl || info?.url || null;
+    const metadata = info?.extmetadata || {};
     const attribution = [
       metadata.Artist?.value,
       metadata.LicenseShortName?.value,
     ]
       .filter(Boolean)
-      .map((value) => value.replace(/<[^>]*>/g, "").trim())
+      .map((value) => value.replace(/<[^>]*>/g, ""))
       .join(" · ");
-
-    return {
-      url,
-      source: page.title,
-      attribution,
-    };
-  };
-
-  // 1. Try an exact, species-specific Commons file first.
-  const curatedFileTitle =
-    curatedCommonsFileTitles[animal.scientific_name];
-
-  if (curatedFileTitle) {
-    try {
-      const params = new URLSearchParams({
-        action: "query",
-        titles: curatedFileTitle,
-        prop: "imageinfo",
-        iiprop: "url|mime|extmetadata",
-        iiurlwidth: "1200",
-        format: "json",
-        origin: "*",
-      });
-
-      const response = await fetch(
-        `https://commons.wikimedia.org/w/api.php?${params}`
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        const page = Object.values(data.query?.pages || {})
-          .find((item) => item.imageinfo?.length);
-
-        const image = makeImage(page);
-
-        if (image) {
-          commonsImageCache.set(key, image);
-          return image;
-        }
-      }
-    } catch (error) {
-      console.warn(
-        `Exact Commons image failed for ${animal.name}:`,
-        error
-      );
-    }
+    const image = result
+      ? { url: result, source: chosen.title, attribution }
+      : null;
+    commonsImageCache.set(key, image);
+    return image;
+  } catch (error) {
+    console.warn(`Could not load Wikimedia image for ${animal.name}:`, error);
+    commonsImageCache.set(key, null);
+    return null;
   }
-
-  // 2. Search scientific name first, then common name.
-  const queries = [
-    animal.scientific_name,
-    animal.name,
-  ].filter(Boolean);
-
-  const normalize = (value) =>
-    String(value || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .trim();
-
-  const scientificTokens = normalize(animal.scientific_name)
-    .split(/\s+/)
-    .filter((word) => word.length > 2)
-    .slice(0, 2);
-
-  const commonTokens = normalize(animal.name)
-    .split(/\s+/)
-    .filter((word) =>
-      word.length > 2 &&
-      !["the", "and", "from", "with"].includes(word)
-    );
-
-  for (const query of queries) {
-    try {
-      const params = new URLSearchParams({
-        action: "query",
-        generator: "search",
-        gsrnamespace: "6",
-        gsrsearch: query,
-        gsrlimit: "30",
-        prop: "imageinfo",
-        iiprop: "url|mime|extmetadata",
-        iiurlwidth: "1200",
-        format: "json",
-        origin: "*",
-      });
-
-      const response = await fetch(
-        `https://commons.wikimedia.org/w/api.php?${params}`
-      );
-
-      if (!response.ok) continue;
-
-      const data = await response.json();
-      const pages = Object.values(data.query?.pages || {});
-
-      const ranked = pages
-        .filter((page) => page.imageinfo?.length)
-        .map((page) => {
-          const title = normalize(page.title);
-
-          const scientificMatch =
-            scientificTokens.length >= 2 &&
-            scientificTokens.every((word) => title.includes(word));
-
-          const commonMatch =
-            commonTokens.length >= 2 &&
-            commonTokens.every((word) => title.includes(word));
-
-          return {
-            page,
-            score: scientificMatch ? 100 : commonMatch ? 50 : 0,
-          };
-        })
-        .filter((item) => item.score > 0)
-        .sort((a, b) => b.score - a.score);
-
-      if (ranked.length > 0) {
-        const image = makeImage(ranked[0].page);
-
-        if (image) {
-          commonsImageCache.set(key, image);
-          return image;
-        }
-      }
-    } catch (error) {
-      console.warn(
-        `Commons search failed for ${animal.name}:`,
-        error
-      );
-    }
-  }
-
-  console.warn(`No verified Commons image found for ${animal.name}.`);
-  commonsImageCache.set(key, null);
-  return null;
 }
+
 const commonsGalleryCache = new Map();
 
 function cleanCommonsText(value = "") {
